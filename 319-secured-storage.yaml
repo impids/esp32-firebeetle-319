@@ -1,0 +1,120 @@
+esphome:
+  name: 319-secured-storage
+  friendly_name: "319 Secured Storage Environment v2"
+
+esp32:
+  board: firebeetle32
+  framework:
+    type: arduino
+
+# Over-The-Air Update Configuration
+ota:
+  - platform: esphome
+    password: !secret ota_password
+    safe_mode: true
+
+# Web Server on port 80 (matches screenshot UI)
+web_server:
+  port: 80
+  version: 2
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  manual_ip:
+    static_ip: 192.168.111.221
+    gateway: 192.168.111.1
+    subnet: 255.255.255.0
+
+logger:
+
+http_request:
+  useragent: esphome/device
+  timeout: 10s
+
+sensor:
+  - platform: bme680
+    i2c_id: i2c_a
+    address: 0x77
+    temperature:
+      name: "Room Temperature"
+      id: room_temp
+      oversampling: 16x
+    humidity:
+      name: "Room Humidity"
+      id: room_hum
+      oversampling: 2x
+    pressure:
+      name: "Air Pressure"
+      id: air_pressure
+    gas_resistance:
+      name: "Gas Resistance"
+      id: gas_resistance
+    update_interval: 60s
+
+  - platform: adc
+    pin: GPIO36
+    name: "Battery Voltage"
+    id: battery_voltage
+    update_interval: 60s
+    filters:
+      - multiply: 2.0
+
+  - platform: template
+    name: "Battery Percent"
+    id: battery_percent
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    lambda: |-
+      float v = id(battery_voltage).state;
+      if (v >= 4.2) return 100.0;
+      if (v <= 3.3) return 0.0;
+      return (v - 3.3) / (4.2 - 3.3) * 100.0;
+
+  - platform: wifi_signal
+    name: "WiFi RSSI"
+    id: wifi_rssi
+    update_interval: 60s
+
+  - platform: uptime
+    name: "Uptime"
+    id: device_uptime
+    update_interval: 60s
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "Device IP"
+      id: device_ip
+
+button:
+  - platform: template
+    name: "Manual Webhook Trigger"
+    on_press:
+      - script: execute: send_power_automate_payload
+
+interval:
+  - interval: 5min
+    then:
+      - script: execute: send_power_automate_payload
+
+script:
+  - id: send_power_automate_payload
+    then:
+      - http_request.post:
+          url: !secret power_automate_url
+          headers:
+            Content-Type: application/json
+          json: |-
+            root["device_name"] = "319 Secured Storage";
+            root["ip"] = id(device_ip).state.c_str();
+            root["temp"] = id(room_temp).state;
+            root["hum"] = id(room_hum).state;
+            root["batt_v"] = id(battery_voltage).state;
+            root["batt_p"] = (int) id(battery_percent).state;
+            root["rssi"] = (int) id(wifi_rssi).state;
+          on_response:
+            then:
+              - logger.log:
+                  format: "Webhook HTTP response: %d"
+                  args: [ 'id(send_power_automate_payload).response_status_code' ]
