@@ -1,0 +1,169 @@
+substitutions:
+  device_name: "319 Secured Storage"
+
+esphome:
+  name: 319-secured-storage
+  friendly_name: "319 Secured Storage Environment"
+
+esp32:
+  board: firebeetle32
+  framework:
+    type: arduino
+
+logger:
+  level: DEBUG
+
+api:
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+safe_mode:
+
+web_server:
+  port: 80
+  version: 2
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  power_save_mode: none
+
+  manual_ip:
+    static_ip: 192.168.111.221
+    gateway: 192.168.111.1
+    subnet: 255.255.255.0
+    dns1: 1.1.1.1
+    dns2: 8.8.8.8
+
+  ap:
+    ssid: "319-Storage-Recovery"
+    password: !secret recovery_password
+
+i2c:
+  - id: i2c_a
+    sda: GPIO21
+    scl: GPIO22
+    scan: true
+
+sensor:
+  - platform: bme680
+    i2c_id: i2c_a
+    address: 0x77
+
+    temperature:
+      name: "Room Temperature"
+      id: room_temp
+      oversampling: 16x
+
+    humidity:
+      name: "Room Humidity"
+      id: room_hum
+      oversampling: 2x
+
+    pressure:
+      name: "Air Pressure"
+      id: air_pressure
+
+    gas_resistance:
+      name: "Gas Resistance"
+      id: gas_resistance
+
+    update_interval: 60s
+
+  - platform: adc
+    pin: GPIO34
+    name: "Battery Voltage"
+    id: battery_voltage
+    attenuation: auto
+    update_interval: 60s
+    filters:
+      - multiply: 2.0
+
+  - platform: template
+    name: "Battery Percent"
+    id: battery_percent
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      float v = id(battery_voltage).state;
+
+      if (isnan(v))
+        return NAN;
+
+      if (v >= 4.2)
+        return 100.0;
+
+      if (v <= 3.3)
+        return 0.0;
+
+      return ((v - 3.3) / (4.2 - 3.3)) * 100.0;
+
+  - platform: wifi_signal
+    name: "WiFi RSSI"
+    id: wifi_rssi
+    update_interval: 60s
+
+  - platform: uptime
+    name: "Uptime"
+    id: device_uptime
+    update_interval: 60s
+
+text_sensor:
+  - platform: wifi_info
+
+    ip_address:
+      name: "Device IP"
+      id: device_ip
+
+button:
+  - platform: template
+    name: "Manual HTTP Test"
+
+    on_press:
+      then:
+        - logger.log: "Manual HTTP test requested"
+        - script.execute: http_test
+
+script:
+  - id: http_test
+    mode: single
+
+    then:
+      - logger.log: "HTTP test entered"
+
+      - lambda: |-
+          WiFiClient client;
+          IPAddress ip;
+
+          ESP_LOGD("http", "Resolving");
+
+          if (!WiFi.hostByName("neverssl.com", ip)) {
+            ESP_LOGE("http", "DNS failed");
+            return;
+          }
+
+          ESP_LOGD("http", "Resolved");
+
+          if (!client.connect(ip, 80)) {
+            ESP_LOGE("http", "Connect failed");
+            return;
+          }
+
+          ESP_LOGD("http", "Connected");
+
+          client.print(
+            "GET / HTTP/1.0\r\n"
+            "Host: neverssl.com\r\n"
+            "\r\n"
+          );
+
+          ESP_LOGD("http", "GET sent");
+
+          client.stop();
+
+          ESP_LOGD("http", "Disconnected");
+          ESP_LOGD("http", "HTTP test complete");
